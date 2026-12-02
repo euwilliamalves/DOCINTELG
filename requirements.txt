@@ -8,3 +8,4 @@ langchain-text-splitters
 faiss-cpu
 pypdf
 docx2txt
+langchain-docling
