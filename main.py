@@ -1,5 +1,6 @@
 import os
 import json
+import tempfile
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -29,47 +30,67 @@ EXTENSOES_TEXTO = {".txt", ".csv"}
 
 # CARREGAMENTO DOS DOCUMENTOS
 def leitura_documentos(arquivos):
+
     if not arquivos:
         raise ValueError("Nenhum documento foi encontrado.")
 
     documentos = []
 
     for arquivo in arquivos:
-        caminho = Path(arquivo)
-        extensao = caminho.suffix.lower()
 
-        if not caminho.is_file():
-            raise FileNotFoundError(f"Arquivo não encontrado: {caminho}")
+        # Caso 1: arquivo enviado pelo Streamlit
+        if hasattr(arquivo, "getvalue"):
 
-        try:
-            if extensao in EXTENSOES_DOCLING:
-                loader = DoclingLoader(file_path=str(caminho))
+            nome_arquivo = arquivo.name
+            extensao = Path(nome_arquivo).suffix.lower()
 
-            elif extensao in EXTENSOES_TEXTO:
-                loader = TextLoader(file_path=str(caminho), encoding="utf-8")
+            if extensao not in EXTENSOES_DOCLING:
+                raise ValueError(
+                    f"Formato não suportado: {nome_arquivo}"
+                )
 
-            else:
-                raise ValueError(f"Formato não suportado: {extensao}" )
+            # Cria um arquivo temporário no sistema
+            with tempfile.NamedTemporaryFile(
+                suffix=extensao,
+                delete=False
+            ) as arquivo_temp:
 
+                arquivo_temp.write(arquivo.getvalue())
+                caminho = Path(arquivo_temp.name)
 
-            docs = loader.load()
-            if not docs:
-                raise ValueError(f"Nenhum conteúdo foi extraído: {caminho.name}")
+            try:
+                docs = DoclingLoader(
+                    file_path=str(caminho)
+                ).load()
+
+                for doc in docs:
+                    doc.metadata["source"] = nome_arquivo
+
+                documentos.extend(docs)
+
+            finally:
+                # Remove o arquivo temporário
+                caminho.unlink(missing_ok=True)
+
+        # Caso 2: arquivo recebido como caminho local
+        else:
+
+            caminho = Path(arquivo)
+            extensao = caminho.suffix.lower()
+
+            if extensao not in EXTENSOES_DOCLING:
+                raise ValueError(
+                    f"Formato não suportado: {caminho.name}"
+                )
+
+            docs = DoclingLoader(
+                file_path=str(caminho)
+            ).load()
 
             for doc in docs:
                 doc.metadata["source"] = caminho.name
 
             documentos.extend(docs)
-
-        except Exception as erro:
-            raise RuntimeError(
-                f"Erro ao processar '{caminho.name}': {erro}"
-            ) from erro
-
-    if not documentos:
-        raise ValueError(
-            "Nenhum conteúdo foi extraído dos arquivos."
-        )
 
     return documentos
 
