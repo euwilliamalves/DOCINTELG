@@ -38,59 +38,38 @@ def leitura_documentos(arquivos):
 
     for arquivo in arquivos:
 
-        # Caso 1: arquivo enviado pelo Streamlit
-        if hasattr(arquivo, "getvalue"):
+        # Extrai os dados da tupla
+        if isinstance(arquivo, tuple):
 
-            nome_arquivo = arquivo.name
-            extensao = Path(nome_arquivo).suffix.lower()
+            caminho_arquivo = arquivo[0]
+            nome_original = arquivo[1]
 
-            if extensao not in EXTENSOES_DOCLING:
-                raise ValueError(
-                    f"Formato não suportado: {nome_arquivo}"
-                )
-
-            # Cria um arquivo temporário no sistema
-            with tempfile.NamedTemporaryFile(
-                suffix=extensao,
-                delete=False
-            ) as arquivo_temp:
-
-                arquivo_temp.write(arquivo.getvalue())
-                caminho = Path(arquivo_temp.name)
-
-            try:
-                docs = DoclingLoader(
-                    file_path=str(caminho)
-                ).load()
-
-                for doc in docs:
-                    doc.metadata["source"] = nome_arquivo
-
-                documentos.extend(docs)
-
-            finally:
-                # Remove o arquivo temporário
-                caminho.unlink(missing_ok=True)
-
-        # Caso 2: arquivo recebido como caminho local
         else:
 
-            caminho = Path(arquivo)
-            extensao = caminho.suffix.lower()
+            caminho_arquivo = arquivo
+            nome_original = Path(arquivo).name
 
-            if extensao not in EXTENSOES_DOCLING:
-                raise ValueError(
-                    f"Formato não suportado: {caminho.name}"
-                )
+        # Converte o caminho para Path
+        caminho = Path(caminho_arquivo)
 
-            docs = DoclingLoader(
-                file_path=str(caminho)
-            ).load()
+        # Valida a extensão
+        extensao = caminho.suffix.lower()
 
-            for doc in docs:
-                doc.metadata["source"] = caminho.name
+        if extensao not in EXTENSOES_DOCLING:
+            raise ValueError(
+                f"Formato não suportado: {nome_original}"
+            )
 
-            documentos.extend(docs)
+        # Carrega o documento
+        docs = DoclingLoader(
+            file_path=str(caminho)
+        ).load()
+
+        # Preserva o nome original
+        for doc in docs:
+            doc.metadata["source"] = nome_original
+
+        documentos.extend(docs)
 
     return documentos
 
