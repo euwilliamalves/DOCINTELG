@@ -174,14 +174,18 @@ if documentos:
 
 
         except Exception as erro:
+        
+            st.error("Falha ao processar os documentos.")
+        
+            st.exception(erro)
 
-            st.error(
-                "Não foi possível processar os documentos. "
-                "Verifique os arquivos enviados e tente novamente."
-            )
+#            st.error(
+#                "Não foi possível processar os documentos. "
+#                "Verifique os arquivos enviados e tente novamente."
+#           )
 
             # Detalhes técnicos disponíveis nos logs
-            print(f"Erro ao processar documentos: {erro}")
+#            print(f"Erro ao processar documentos: {erro}")
 
 
         finally:
