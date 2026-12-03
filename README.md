@@ -11,7 +11,7 @@ Quando o usuário realiza uma pergunta, a aplicação recupera os trechos mais r
 ## 🚀 Funcionalidades
 
 - Carregamento e leitura de documentos PDF.
-- Extração de conteúdo utilizando PyPDFLoader.
+- Extração de conteúdo utilizando DoclingLoader.
 - Divisão de documentos em chunks.
 - Geração de embeddings.
 - Armazenamento vetorial com FAISS.
@@ -29,7 +29,7 @@ Quando o usuário realiza uma pergunta, a aplicação recupera os trechos mais r
 - ChatOpenAI
 - OpenAI Embeddings
 - FAISS
-- PyPDF
+- Docling
 
 ## 🧠 Arquitetura RAG
 
@@ -56,13 +56,13 @@ O projeto implementa um fluxo de Retrieval-Augmented Generation dividido em duas
 
 | Parâmetro | Configuração |
 |---|---|
-| Chunk size | 500 |
+| Chunk size | 1000 |
 | Chunk overlap | 100 |
 | Embeddings | text-embedding-3-small |
 | Recuperação | MMR |
 | Quantidade de documentos | 3 |
 | Banco vetorial | FAISS |
-| Modelo de linguagem | gpt-3.5-turbo |
+| Modelo de linguagem | gpt-4o-mini |
 
 ## 🔎 Estratégia de recuperação
 
