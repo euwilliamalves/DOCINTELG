@@ -1,11 +1,11 @@
-import os
 import json
-import tempfile
+import os
+import shutil
 from pathlib import Path
 
 from dotenv import load_dotenv
-from langchain_community.vectorstores import FAISS
 from langchain_community.document_loaders import TextLoader
+from langchain_community.vectorstores import FAISS
 from langchain_core.chat_history import InMemoryChatMessageHistory
 from langchain_core.output_parsers import StrOutputParser
 from langchain_core.prompts import ChatPromptTemplate, MessagesPlaceholder
@@ -23,103 +23,121 @@ load_dotenv()
 key = os.getenv("OPENAI_KEY")
 
 if not key:
-    raise ValueError("API indisponível.")
+    raise ValueError("Chave OPENAI_KEY não encontrada no ambiente.")
 
 EXTENSOES_DOCLING = {".pdf", ".docx", ".pptx", ".xlsx", ".html", ".md"}
 EXTENSOES_TEXTO = {".txt", ".csv"}
 
-# CARREGAMENTO DOS DOCUMENTOS
-def leitura_documentos(arquivos):
+PROMPT_SISTEMA = """
+Você é um assistente especializado em análise de documentos.
 
-    if not arquivos:
-        raise ValueError("Nenhum documento foi encontrado.")
+Responda às perguntas utilizando somente as informações
+presentes no contexto.
+
+Regras:
+1. Não invente informações.
+2. Se não encontrar a resposta no contexto, informe isso.
+3. Organize as respostas de forma clara e objetiva.
+4. Quando possível, identifique a fonte da informação.
+5. Caso for pedido, forneça informações anteriores no histórico da conversa.
+
+CONTEXTO:
+{contexto}
+"""
+
+
+# 2. LEITURA DE DOCUMENTOS
+def leitura_documentos(arquivos_info):
+    """Recebe uma lista de dicts: [{"nome": "doc.pdf", "caminho": "/tmp/..."}]"""
+    if not arquivos_info:
+        raise ValueError("Nenhum documento foi informado.")
 
     documentos = []
 
-    for arquivo in arquivos:
+    for item in arquivos_info:
+        nome_original = item["nome"]
+        caminho = Path(item["caminho"])
+        extensao = Path(nome_original).suffix.lower()
 
-        # Extrai os dados da tupla
-        if isinstance(arquivo, tuple):
+        if not caminho.is_file():
+            raise FileNotFoundError(f"Arquivo não encontrado: {caminho}")
 
-            caminho_arquivo = arquivo[0]
-            nome_original = arquivo[1]
+        try:
+            if extensao in EXTENSOES_DOCLING:
+                loader = DoclingLoader(file_path=str(caminho))
+            elif extensao in EXTENSOES_TEXTO:
+                loader = TextLoader(file_path=str(caminho), encoding="utf-8")
+            else:
+                raise ValueError(f"Formato não suportado: {extensao}")
 
-        else:
+            docs = loader.load()
+            if not docs:
+                raise ValueError(f"Nenhum conteúdo extraído: {nome_original}")
 
-            caminho_arquivo = arquivo
-            nome_original = Path(arquivo).name
+            # Preserva o nome original enviado no Streamlit
+            for doc in docs:
+                doc.metadata["source"] = nome_original
 
-        # Converte o caminho para Path
-        caminho = Path(caminho_arquivo)
+            documentos.extend(docs)
 
-        # Valida a extensão
-        extensao = caminho.suffix.lower()
+        except Exception as erro:
+            raise RuntimeError(
+                f"Erro ao processar '{nome_original}': {erro}"
+            ) from erro
 
-        if extensao not in EXTENSOES_DOCLING:
-            raise ValueError(
-                f"Formato não suportado: {nome_original}"
-            )
-
-        # Carrega o documento
-        docs = DoclingLoader(
-            file_path=str(caminho)
-        ).load()
-
-        # Preserva o nome original
-        for doc in docs:
-            doc.metadata["source"] = nome_original
-
-        documentos.extend(docs)
+    if not documentos:
+        raise ValueError("Nenhum conteúdo foi extraído dos arquivos.")
 
     return documentos
 
-# CHUNKING
-def chunkenizer(documentos):
-    if not documento:
-        raise ValueError("Nenhum documento foi encontrado.")
 
-    chunk = RecursiveCharacterTextSplitter(
+# 3. CHUNKING
+def chunkenizer(documentos):
+    if not documentos:
+        raise ValueError("Nenhum documento para dividir.")
+
+    splitter = RecursiveCharacterTextSplitter(
         chunk_size=1000,
         chunk_overlap=100,
         separators=["\n\n", "\n", ".", ",", " ", ""],
         add_start_index=True,
     )
 
-    documento = chunk.split_documents(documento)
-    documento = [doc for doc in documento if doc.page_content.strip()]
+    chunks = splitter.split_documents(documentos)
+    chunks = [doc for doc in chunks if doc.page_content.strip()]
 
-    if not documento:
+    if not chunks:
         raise ValueError("Nenhum chunk válido foi gerado.")
 
-    for indice, doc in enumerate(documento):
+    for indice, doc in enumerate(chunks):
         doc.metadata["source"] = doc.metadata.get(
             "source", "Origem não identificada"
         )
         doc.metadata["chunk_id"] = indice
 
-    return documento
+    return chunks
 
-# BANCO VETORIAL
-def banco_vetorial(documentos):
-    if not arquivos:
+
+# 4. BANCO VETORIAL E RETRIEVER
+def banco_vetorial(arquivos_info, session_id="default"):
+    """Cria ou atualiza o índice FAISS isolado por sessão."""
+    if not arquivos_info:
         raise ValueError("Nenhum arquivo foi informado para indexação.")
 
-    caminho_indice = Path("faiss-index")
+    caminho_indice = Path(f"faiss-index-{session_id}")
     arquivo_registro = caminho_indice / "registro_arquivos.json"
     embedding = OpenAIEmbeddings(model="text-embedding-3-small", api_key=key)
 
-    # 1. Mapeia e valida os arquivos atuais
     arquivos_atuais = {}
-    for doc in arquivos:
-        caminho = Path(doc)
+    for item in arquivos_info:
+        caminho = Path(item["caminho"])
         if not caminho.is_file():
             raise FileNotFoundError(f"Arquivo não encontrado: {caminho}")
-        arquivos_atuais[caminho.name] = {
-            "caminho": doc,
-            "mtime": caminho.stat().st_mtime,
+        arquivos_atuais[item["nome"]] = {
+            "caminho": str(caminho),
+            "hash": item["hash"],
         }
 
-    # 2. Carrega o registro salvo (se o índice já existir)
     indice_existe = caminho_indice.is_dir() and arquivo_registro.is_file()
     registro_salvo = (
         json.loads(arquivo_registro.read_text(encoding="utf-8"))
@@ -127,21 +145,18 @@ def banco_vetorial(documentos):
         else {}
     )
 
-    # 3. Identifica removidos e novos/modificados
     removidos = set(registro_salvo.keys()) - set(arquivos_atuais.keys())
     para_indexar = [
         nome
         for nome, info in arquivos_atuais.items()
         if nome not in registro_salvo
-        or registro_salvo[nome]["mtime"] != info["mtime"]
+        or registro_salvo[nome].get("hash") != info["hash"]
     ]
 
-    # 4. Carrega o banco existente e remove vetores obsoletos
     banco = None
     alterou_banco = False
 
     if indice_existe:
-        print("Carregando banco vetorial existente...")
         banco = FAISS.load_local(
             folder_path=str(caminho_indice),
             embeddings=embedding,
@@ -151,44 +166,37 @@ def banco_vetorial(documentos):
         ids_para_deletar = []
         for nome in removidos | set(para_indexar):
             if nome in registro_salvo:
-                print(f"Removendo versão anterior do índice: {nome}")
                 ids_para_deletar.extend(registro_salvo.pop(nome)["ids"])
 
         if ids_para_deletar:
             banco.delete(ids_para_deletar)
             alterou_banco = True
 
-    # 5. Processa e adiciona arquivos novos ou modificados (sem duplicar código)
     if para_indexar:
-        print(f"Indexando {len(para_indexar)} arquivo(s)...")
         for nome in para_indexar:
-            try:
-                info = arquivos_atuais[nome]
-                docs = leitura_documento([info["caminho"]])
-                chunks = chunkenizer(docs)
+            info = arquivos_atuais[nome]
+            docs = leitura_documentos(
+                [{"nome": nome, "caminho": info["caminho"]}]
+            )
+            chunks = chunkenizer(docs)
 
-                if banco is None:
-                    banco = FAISS.from_documents(
-                        documents=chunks, embedding=embedding
-                    )
-                    ids_gerados = list(banco.index_to_docstore_id.values())
-                else:
-                    ids_gerados = banco.add_documents(chunks)
+            if banco is None:
+                banco = FAISS.from_documents(
+                    documents=chunks, embedding=embedding
+                )
+                ids_gerados = list(banco.index_to_docstore_id.values())
+            else:
+                ids_gerados = banco.add_documents(chunks)
 
-                registro_salvo[nome] = {
-                    "mtime": info["mtime"],
-                    "ids": ids_gerados,
-                }
-                alterou_banco = True
-
-            except Exception as erro:
-                print(f"[AVISO] Falha ao processar '{nome}': {erro}")
-                continue
+            registro_salvo[nome] = {
+                "hash": info["hash"],
+                "ids": ids_gerados,
+            }
+            alterou_banco = True
 
     if banco is None:
         raise RuntimeError("Nenhum arquivo pôde ser indexado com sucesso.")
 
-    # 6. Salva no disco apenas se houve alteração
     if alterou_banco:
         banco.save_local(str(caminho_indice))
         arquivo_registro.write_text(
@@ -201,66 +209,54 @@ def banco_vetorial(documentos):
     )
 
 
-
-# CONSTRUÇÃO DO RAG
-def resposta_chat(arquivos):
+# 5. CONSTRUÇÃO DA CHAIN
+def resposta_chat(retriever):
     store = {}
 
-    ## 5.1 MEMÓRIA POR SESSÃO
     def memoria(session_id):
         if not session_id:
             raise ValueError("Identificador da sessão não informado.")
-
         if session_id not in store:
             store[session_id] = InMemoryChatMessageHistory()
         return store[session_id]
 
-    ## 5.2 FORMATAÇÃO DO CONTEXTO
-    def formatacao(documento):
-        if not documento:
+    def formatacao(documentos):
+        if not documentos:
             return "Nenhum conteúdo relevante foi encontrado nos documentos."
 
         textos = []
-        for doc in documento:
+        for doc in documentos:
             origem = doc.metadata.get("source", "Origem não identificada.")
             textos.append(f"Fonte: {origem}\nConteúdo: {doc.page_content}")
 
         return "\n\n".join(textos)
 
-    banco = banco_vetorial(arquivos)
-
-    # RECUPERAÇÃO DOS DOCUMENTOS / PRESERVA A ENTRADA ORIGINAL E ADICIONA CONTEXTO
     recuperar_contexto = (
         RunnableLambda(lambda x: x["input"])
-        | banco
+        | retriever
         | RunnableLambda(formatacao)
     )
     contexto = RunnablePassthrough.assign(contexto=recuperar_contexto)
 
-    # PROMPT
     template = ChatPromptTemplate.from_messages([
-        ("system", prompt),
+        ("system", PROMPT_SISTEMA),
         MessagesPlaceholder(variable_name="historico"),
         ("user", "{input}"),
     ])
 
-    # MODELO / LCEL
     chat = ChatOpenAI(model="gpt-4o-mini", api_key=key, temperature=0)
     chain = contexto | template | chat | StrOutputParser()
 
-    # MEMÓRIA DE CONVERSA
-    memory = RunnableWithMessageHistory(
+    return RunnableWithMessageHistory(
         chain,
         memoria,
         input_messages_key="input",
         history_messages_key="historico",
     )
 
-    return memory
 
-
-# EXECUÇÃO DO CHAT
-def executar_chat(pergunta, rag, session_id):
-    config = {"configurable": { "session_id": session_id }}
-    for chunk in rag.stream( {"input": pergunta}, config = config ):
-        yield chunk
+# 6. EXECUÇÃO EM STREAMING PARA O STREAMLIT
+def executar_chat(pergunta, rag_chain, session_id):
+    config = {"configurable": {"session_id": session_id}}
+    for pedaco in rag_chain.stream({"input": pergunta}, config=config):
+        yield pedaco
