@@ -48,7 +48,6 @@ CONTEXTO:
 
 # 2. LEITURA DE DOCUMENTOS
 def leitura_documentos(arquivos_info):
-    """Recebe uma lista de dicts: [{"nome": "doc.pdf", "caminho": "/tmp/..."}]"""
     if not arquivos_info:
         raise ValueError("Nenhum documento foi informado.")
 
@@ -63,18 +62,42 @@ def leitura_documentos(arquivos_info):
             raise FileNotFoundError(f"Arquivo não encontrado: {caminho}")
 
         try:
-            if extensao in EXTENSOES_DOCLING:
-                loader = DoclingLoader(file_path=str(caminho))
-            elif extensao in EXTENSOES_TEXTO:
+            if extensao == ".pdf":
+                loader = PyPDFLoader(file_path=str(caminho))
+                docs = loader.load()
+
+            elif extensao == ".docx":
+                loader = Docx2txtLoader(file_path=str(caminho))
+                docs = loader.load()
+
+            elif extensao == ".xlsx":
+                wb = openpyxl.load_workbook(str(caminho), data_only=True)
+                docs = []
+                for aba in wb.sheetnames:
+                    ws = wb[aba]
+                    linhas = [
+                        " | ".join(str(c) if c is not None else "" for c in row)
+                        for row in ws.iter_rows(values_only=True)
+                        if any(row)
+                    ]
+                    if linhas:
+                        docs.append(
+                            Document(
+                                page_content=f"Aba: {aba}\n" + "\n".join(linhas),
+                                metadata={"source": nome_original},
+                            )
+                        )
+
+            elif extensao in {".txt", ".csv", ".md", ".html"}:
                 loader = TextLoader(file_path=str(caminho), encoding="utf-8")
+                docs = loader.load()
+
             else:
                 raise ValueError(f"Formato não suportado: {extensao}")
 
-            docs = loader.load()
             if not docs:
                 raise ValueError(f"Nenhum conteúdo extraído: {nome_original}")
 
-            # Preserva o nome original enviado no Streamlit
             for doc in docs:
                 doc.metadata["source"] = nome_original
 
