@@ -63,7 +63,7 @@ def leitura_documentos(arquivos_info):
 
         try:
             if extensao == ".pdf":
-                loader = PyPDFLoader(file_path=str(caminho))
+                loader = DoclingLoader(file_path=str(caminho))
                 docs = loader.load()
 
             elif extensao == ".docx":
