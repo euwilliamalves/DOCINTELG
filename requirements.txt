@@ -10,3 +10,4 @@ pypdf
 docx2txt
 langchain-docling
 docling-slim[format-pdf-docling]
+openpyxl
